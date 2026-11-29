@@ -1,0 +1,2 @@
+57f81b15db2793caf7f9a8b5d250ae264894eb7196e30b9e0a229e8577bd85a9  VerifSDK.xcframework.zip
+1417bf40aaacaf4e7799eb07a87a998728001980b60ae5d7b8dfb19ae1ecd993  VerifSDKResources.bundle.zip
