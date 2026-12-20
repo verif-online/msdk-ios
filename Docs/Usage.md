@@ -8,16 +8,13 @@ landmarks Vision с обычной фронтальной камеры. Её т�
 Вы подключаете пакет, получаете сессию от своего сервера и открываете экран SDK.
 Набор шагов определяется процессом проверки, настроенным на сервере.
 
-Поставка **SDK 0.4.0** содержит один `VerifSDK.xcframework` и отдельный ресурсный
+Поставка **SDK 0.5.0** содержит один `VerifSDK.xcframework` и отдельный ресурсный
 bundle. При подключении через SwiftPM ресурсы доставляются автоматически.
 Если вы обновляетесь с 0.1.x, прочитайте раздел «Обновление с 0.1.x» ниже.
 
 ## Что понадобится
 
 - Приложение на **iOS 14.0** или новее, на SwiftUI или UIKit.
-- Релизная сборка SDK и Release-сборка SwiftPM-приложения с deployment target
-  iOS 14.0 проверены на macOS Tahoe с Xcode 26.3 (build 17C529) и Apple Swift
-  6.2.4. Минимальная версия Swift для сборки приложения-интегратора не установлена.
 - Ваш сервер, который может получить сессию проверки в Verif.
 - Интернет и разрешение камеры. Для настоящей съёмки нужен физический iPhone.
 
@@ -27,7 +24,7 @@ bundle. При подключении через SwiftPM ресурсы дост
 
 1. В Xcode откройте **File → Add Package Dependencies…**.
 2. Вставьте адрес `https://github.com/verif-online/msdk-ios`.
-3. Выберите версию **Exact Version → 0.4.0**.
+3. Выберите версию **Exact Version → 0.5.0**.
 4. Добавьте продукт **VerifSDK** в target приложения.
 5. В файле запуска проверки добавьте `import VerifSDK`.
 
@@ -70,12 +67,13 @@ import VerifSDK
 
 func makeConfiguration(
     token: String,
-    expiresAt: Date
+    expiresAt: Date,
+    baseURL: URL
 ) throws -> VerifSessionConfiguration {
     let session = try SdkSessionCredentials(token: token, expiresAt: expiresAt)
-    return VerifSessionConfiguration(
+    return try VerifSessionConfiguration(
         session: session,
-        baseURL: URL(string: "https://api.dev.verif-online.ru")!,
+        baseURL: baseURL,
         locale: Locale(identifier: "ru")
     )
 }
@@ -91,7 +89,10 @@ func makeConfiguration(
 | Рабочее приложение | `https://api.verif-online.ru` |
 
 Не добавляйте `/sdk` к адресу. Токен и адрес должны относиться к одному окружению.
-Без явного `baseURL` SDK использует **production**, поэтому в тестах задавайте dev-адрес.
+Адрес обязателен для обеих конфигураций. Передайте HTTPS-адрес без пути,
+параметров и фрагмента. Допустим завершающий `/`. При неверном адресе
+инициализатор выбрасывает `VerifError` с кодом `invalid-base-url`. Обработайте
+ошибку до запуска SDK. SDK не проверяет соответствие адреса токену.
 
 Активная проверка живости требует SDK API 2.0.0 и серверного процесса с
 `proofType: LIVENESS`. Дополнительный вызов из приложения не нужен: SDK сам
@@ -257,11 +258,12 @@ SDK показывает ожидание. Если пользователь в�
 ```swift
 func configurationWithRenewal(
     session: SdkSessionCredentials,
+    baseURL: URL,
     fetchReplacement: @escaping @Sendable () async throws -> SdkSessionCredentials
-) -> VerifSessionConfiguration {
-    VerifSessionConfiguration(
+) throws -> VerifSessionConfiguration {
+    try VerifSessionConfiguration(
         session: session,
-        baseURL: URL(string: "https://api.dev.verif-online.ru")!,
+        baseURL: baseURL,
         refreshSession: fetchReplacement
     )
 }
@@ -284,16 +286,19 @@ func configurationWithRenewal(
 ## Локальные строки SDK
 
 `locale: Locale(identifier: "ru")` выбирает русский язык, `"en"` — английский.
-Без явного `locale` выбор зависит от локализаций приложения. Для замены отдельных
+Без явного `locale` SDK учитывает предпочтения устройства. Пресет может
+ограничить языки и включить переключатель. При сбое переключения сохраняются
+подтверждённый язык, текущий шаг и введённые данные. Для замены отдельных
 надписей используйте именованные поля `VerifLocalizationOverrides`.
 
 ```swift
 func configurationWithCustomText(
-    session: SdkSessionCredentials
-) -> VerifSessionConfiguration {
-    VerifSessionConfiguration(
+    session: SdkSessionCredentials,
+    baseURL: URL
+) throws -> VerifSessionConfiguration {
+    try VerifSessionConfiguration(
         session: session,
-        baseURL: URL(string: "https://api.dev.verif-online.ru")!,
+        baseURL: baseURL,
         locale: Locale(identifier: "ru"),
         localizationOverrides: .init(
             common: .init(next: "Продолжить"),
@@ -309,7 +314,27 @@ func configurationWithCustomText(
 
 Передавайте только нужные замены. Остальные надписи останутся стандартными.
 `nil`, пустая строка и строка из одних пробелов не заменяют встроенный текст.
-SDK не переводит переданные строки. Язык замен выбираете вы.
+SDK не переводит именованные строки. Язык этих замен выбираете вы.
+
+Для текстов на обоих языках передайте карты в любой из двух конфигураций.
+
+```swift
+let overrides = VerifLocalizationOverrides(msdkTextsByLanguage: [
+    "ru": ["msdk_overview_headline": "Проверка личности"],
+    "en": ["msdk_overview_headline": "Identity verification"]
+])
+
+let configuration = try VerifSessionConfiguration(
+    session: session,
+    baseURL: baseURL,
+    localizationOverrides: overrides
+)
+```
+
+SDK выбирает карту фактического языка при старте и после переключения.
+Приоритет имеют именованные поля, затем карта приложения, пресет и встроенный
+перевод. Плоская карта `msdkTexts` применяется для любого языка.
+Для `msdk_gallery_file_rules` нужны параметры `{formats}` и `{max}`.
 
 Настройки не меняют тексты с сервера и системный запрос камеры. Изменения применяются
 при следующем запуске SDK, не к уже открытому экрану. Открывайте **только одну
@@ -324,16 +349,17 @@ import SwiftUI
 import VerifSDK
 
 func configurationWithCustomColors(
-    session: SdkSessionCredentials
-) -> VerifSessionConfiguration {
+    session: SdkSessionCredentials,
+    baseURL: URL
+) throws -> VerifSessionConfiguration {
     var theme = VerifTheme.default
     theme.palette.primaryButtonBackground = Color("VerificationButton", bundle: .main)
     theme.palette.primaryButtonForeground = Color("VerificationOnButton", bundle: .main)
     theme.palette.link = Color("VerificationLink", bundle: .main)
 
-    return VerifSessionConfiguration(
+    return try VerifSessionConfiguration(
         session: session,
-        baseURL: URL(string: "https://api.dev.verif-online.ru")!,
+        baseURL: baseURL,
         theme: theme
     )
 }
@@ -379,23 +405,9 @@ let theme = VerifTheme(v7: sharedTheme)
 остальные настройки продолжают действовать. Светлая и тёмная схемы выбираются
 по настройке устройства.
 
-Общий каталог текстов тоже можно использовать без работы с ресурсными файлами.
-
-```swift
-let texts = VerifLocalizationOverrides(msdkTexts: [
-    "msdk_overview_headline": "Проверка личности",
-    "msdk_overview_btn_start": "Продолжить"
-])
-```
-
-Передайте `texts` как `localizationOverrides` в конфигурацию. Это один набор
-строк для выбранного языка. Карту `ru` или `en` приложение выбирает до создания
-конфигурации. Именованные поля `VerifLocalizationOverrides` остаются доступны.
-Отсутствующие, пустые и неизвестные ключи используют штатные тексты SDK.
-Названия документов и причины от сервера, системный запрос доступа к камере
-этот каталог не заменяет. Для специфичных iOS-экранов, включая форму документа,
-используйте именованные поля, если соответствующего ключа в общем каталоге нет.
-Ключи экранов, которых нет в iOS SDK, например видео-проверки, не применяются.
+Общий каталог текстов можно передать плоской картой или картами RU и EN.
+Пример выбора карты фактического языка приведён в разделе «Локальные строки SDK».
+Серверные названия, причины и системный запрос камеры не заменяются.
 
 ## Обновление приложения
 
@@ -406,9 +418,7 @@ let texts = VerifLocalizationOverrides(msdkTexts: [
 При ручной интеграции удалите старый `VerifSDKDesignSystem.xcframework` из зависимостей
 приложения. Новая поставка содержит только `VerifSDK.xcframework` и
 `VerifSDKResources.bundle`. Не подключайте старую и встроенную дизайн-систему одновременно.
-Готовые бинарные обёртки над SDK необходимо пересобрать с 0.4.0. Обычно код,
-который использовал только `import VerifSDK`, менять не нужно, но приложение тоже
-нужно пересобрать. Обновление не меняет формат серверной сессии или адреса API.
+Пересоберите приложение и бинарные обёртки с новой версией SDK.
 
 Добавьте в обработку результатов `.review` и `.unavailable`, ошибки разбирайте
 через `VerifError`, а не по тексту сообщения. Если вы раньше вручную закрывали
@@ -421,14 +431,30 @@ presentation и подтверждайте фактическое закрыти
 через прежний `VerifSessionConfiguration`. Для продления сервер выдаёт новую
 сессию той же дополнительной проверки.
 
-Для обновления с 0.2.x выберите зависимость 0.4.0 и пересоберите приложение.
-Конфигурация сессии и продление токена сохраняют прежний контракт.
-Liveness не добавляет новых вариантов `VerifResult`. Обработка `.review` и
-`.unavailable`, описанная выше, по-прежнему необходима.
-Подсказки нового экрана можно заменить через именованные optional-поля
-`VerifLocalizationOverrides.Liveness.Active` в `liveness.active`.
-При серверной пересъёмке SDK возвращается к указанному сервером шагу,
-в том числе от селфи к документу.
+### Переход на 0.5.0
+
+Во всех вызовах `VerifSessionConfiguration` и `VerifConfiguration` передайте
+`baseURL` и используйте `try`. Это относится и к нативным обёрткам. Для запроса
+`https://api.example.com:8443/sdk/init` передайте
+`https://api.example.com:8443`. Порт при наличии должен быть от 1 до 65535.
+Обработайте `invalid-base-url` до запуска SDK. Формат серверной сессии сохраняется.
+
+Для существующего подписанного входа адрес передаётся так же.
+
+```swift
+func signedConfiguration(
+    credentials: SdkInitCredentials,
+    baseURL: URL
+) throws -> VerifConfiguration {
+    try VerifConfiguration(sdkInit: credentials, baseURL: baseURL)
+}
+```
+
+Без параметра `theme` SDK использует тему пресета, если она доступна.
+Явная тема, включая `theme: .default`, применяется целиком. Логотип,
+название компании, языки и тексты пресета действуют независимо от темы.
+Шапка показывает логотип или название компании, а при их отсутствии на
+подходящих экранах может показывать прогресс по требованиям.
 
 ## Регистрация и выбор файла
 
@@ -440,12 +466,12 @@ Liveness не добавляет новых вариантов `VerifResult`. О
 шага SDK отправляет `REGISTRATION_PAGE` при любом порядке вариантов. Основной
 разворот документа снимается отдельно.
 
-В требованиях для документа, обычного селфи, селфи с документом и фото профиля
-можно выбрать изображение из «Фото» или файл. Допустимые форматы и ограничения
-задаёт сервер. Перед отправкой SDK показывает предпросмотр, а после подтверждения
-отправляет исходные байты. PDF доступен только на документном шаге, если его
-разрешают правила сервера. В предпросмотре показывается первая страница. Для
-активной проверки живости требуется съёмка камерой.
+Источники документа определяет текущее требование сервера. В режиме «Только файл»
+SDK показывает экран выбора с допустимыми форматами и пределом размера без
+запроса доступа к камере. Рамка и обрезка учитывают тип и сторону документа.
+Для обычного селфи и селфи с документом нужна камера. Если JPEG запрещён,
+SDK завершает проверку с `FILE_FORMAT_NOT_ALLOWED`. Фото профиля использует
+правила своего требования. Для активной проверки живости нужна камера.
 
 Подписи новых действий можно переопределить именованными полями `document` и
 `avatar` у `VerifLocalizationOverrides`. Задайте только нужные поля.
@@ -459,16 +485,17 @@ copy.document.temporaryRegistrationTitle = "Временная регистра�
 copy.document.eitherRegistrationTitle = "Постоянная или временная регистрация"
 copy.document.eitherRegistrationOverview = "Разворот с фото и регистрация"
 
-let configuration = VerifSessionConfiguration(
+let configuration = try VerifSessionConfiguration(
     session: session,
+    baseURL: baseURL,
     localizationOverrides: copy
 )
 ```
 
-Замену передаёт хост на нужном ему языке. `nil` и пустые значения оставляют
-встроенный текст SDK. Эти поля не меняют серверный каталог или системные запросы
-разрешений. Локализация общая для процесса, поэтому одновременно запускайте один
-локализованный flow.
+Если именованное поле пустое или равно `nil`, SDK ищет перевод в карте
+приложения, затем в пресете и встроенных строках. Эти замены не меняют
+серверный каталог и системные запросы разрешений. Локализация общая для
+процесса, поэтому запускайте по одной проверке за раз.
 
 ## Перед выпуском приложения
 
