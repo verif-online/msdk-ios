@@ -110,8 +110,8 @@ func makeConfiguration(
 
 ### SwiftUI
 
-Пример кнопки для уже полученной сессии. `onResult` и `onFailure` — обработчики
-вашего приложения. Экран создаётся при нажатии, а не при каждом пересчёте `body`.
+Передайте готовую конфигурацию в `session`. Модификатор откроет проверку на весь
+экран и вызовет обработчик один раз после закрытия. Для отмены присвойте `nil`.
 
 ```swift
 import SwiftUI
@@ -120,51 +120,114 @@ import VerifSDK
 @MainActor
 struct VerificationButton: View {
     let configuration: VerifSessionConfiguration
-    let onResult: (VerifResult) -> Void
-    let onFailure: (Error) -> Void
+    let onResult: @MainActor (VerifResult) -> Void
 
-    private struct PresentedFlow: Identifiable {
-        let id = UUID()
-        let view: VerifFlowView
-    }
-
-    @State private var flow: PresentedFlow?
-    @State private var presentation: VerifPresentationController?
+    @State private var session: VerifSessionConfiguration?
 
     var body: some View {
-        Button("Начать проверку") {
-            let controller = VerifPresentationController {
-                flow = nil
-            }
-            presentation = controller
-            let view = Verif.start(
-                configuration: configuration,
-                presentation: controller,
-                onFlowFinished: onResult,
-                onError: onFailure
-            )
-            flow = PresentedFlow(view: view)
-        }
-        .disabled(presentation != nil)
-        .fullScreenCover(
-            item: $flow,
-            onDismiss: {
-                let closedPresentation = presentation
-                presentation = nil
-                closedPresentation?.didDismiss()
-            }
-        ) { presented in
-            presented.view
-        }
+        Button("Начать проверку") { session = configuration }
+            .disabled(session != nil)
+            .verifFlow(session: $session, onFlowFinished: onResult)
     }
 }
 ```
 
-`fullScreenCover(item:)` передаёт готовый экран в презентацию. SDK просит закрыть экран, а приложение
-подтверждает завершение через `didDismiss()`. Только после этого вызывается
-`onResult` или `onFailure`, поэтому из них можно открыть следующий экран.
-Создавайте отдельный controller на каждый запуск. При внешнем закрытии тоже
-вызовите `didDismiss()` после окончания закрытия, не при уходе приложения в фон.
+Этот пример показывает одну попытку с уже полученной конфигурацией. Для
+следующей проверки получите свежую сессию. Обработайте техническую ошибку
+SDK через `.error(Error)` в `VerifResult`.
+
+Подключайте модификатор к стабильному экрану без конкурирующей модальной
+презентации. Если нужно убрать экран, сначала присвойте `nil` и дождитесь
+результата. Если приложение передало новую сессию во время проверки, текущая
+продолжится. Новая откроется после завершения текущей, если она осталась в
+`session` после обработчика результата.
+
+#### Получение сессии через ObservableObject
+
+ViewModel получает конфигурацию от бэкенда приложения и хранит состояние
+загрузки. Экран владеет моделью через `@StateObject` и передаёт SDK binding.
+Замыкание `createSession` подключает ваш сервис. Ошибка этого запроса
+остаётся в приложении. Результат проверки приходит через `onResult`.
+
+```swift
+@MainActor
+final class VerificationViewModel: ObservableObject {
+    @Published var session: VerifSessionConfiguration?
+    @Published private(set) var isPreparing = false
+    @Published private(set) var preparationFailed = false
+
+    private let createSession: @MainActor () async throws -> VerifSessionConfiguration
+    private var preparation: Task<Void, Never>?
+
+    init(createSession: @escaping @MainActor () async throws -> VerifSessionConfiguration) {
+        self.createSession = createSession
+    }
+
+    func start() {
+        guard preparation == nil, session == nil else { return }
+        isPreparing = true
+        preparationFailed = false
+
+        preparation = Task { [weak self, createSession] in
+            do {
+                let configuration = try await createSession()
+                guard !Task.isCancelled, let self else { return }
+                self.finishPreparation()
+                self.session = configuration
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.finishPreparation()
+                self.preparationFailed = true
+            }
+        }
+    }
+
+    func cancelPreparation() {
+        preparation?.cancel()
+        finishPreparation()
+    }
+
+    private func finishPreparation() {
+        preparation = nil
+        isPreparing = false
+    }
+}
+
+@MainActor
+struct VerificationScreen: View {
+    @StateObject private var model: VerificationViewModel
+    let onResult: @MainActor (VerifResult) -> Void
+
+    init(
+        createSession: @escaping @MainActor () async throws -> VerifSessionConfiguration,
+        onResult: @escaping @MainActor (VerifResult) -> Void
+    ) {
+        _model = StateObject(wrappedValue: VerificationViewModel(createSession: createSession))
+        self.onResult = onResult
+    }
+
+    var body: some View {
+        VStack {
+            Button("Начать проверку", action: model.start)
+                .disabled(model.isPreparing || model.session != nil)
+
+            if model.isPreparing {
+                ProgressView()
+            }
+
+            if model.preparationFailed {
+                Text("Не удалось получить сессию. Попробуйте ещё раз.")
+            }
+        }
+        .onDisappear(perform: model.cancelPreparation)
+        .verifFlow(session: $model.session, onFlowFinished: onResult)
+    }
+}
+```
+
+Для собственной навигации доступен `Verif.start(configuration:presentation:...)`.
+С контроллером вызывайте `didDismiss()` после фактического закрытия. Без
+контроллера конечный callback служит сигналом приложению закрыть экран.
 
 ### UIKit
 
@@ -238,10 +301,9 @@ SDK не отправляет одну и ту же ошибку в оба об�
 Для обработки причины используйте `VerifError.code` и, если он есть,
 `VerifError.correlationId`. Не разбирайте `localizedDescription` как код ошибки.
 
-В существующем SwiftUI-вызове без managed presentation callback остаётся сигналом
-хосту закрыть SDK. Для callback **после** закрытия используйте managed presentation,
-описанный выше. UIKit navigation entrypoint закрывает собственный экран SDK сам.
-Не вызывайте `dismiss` повторно из его callback.
+Модификатор `.verifFlow(session:)` и UIKit закрывают экран SDK до конечного
+callback. Из этого обработчика можно открыть следующий экран. В ручной SwiftUI
+интеграции без контроллера callback служит сигналом приложению закрыть SDK.
 
 Загрузка фото ещё не означает успешную проверку. Пока сервер обрабатывает данные,
 SDK показывает ожидание. Если пользователь выходит после подтверждённой отправки,

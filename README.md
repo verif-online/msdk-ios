@@ -23,7 +23,15 @@
 В коде достаточно `import VerifSDK`. SwiftPM подключает один XCFramework и
 автоматически добавляет отдельный bundle с ресурсами.
 
+Обновлённый тег `0.5.0` указывает на новую ревизию пакета и новые контрольные
+суммы архивов. Если проект уже подключал прежнюю сборку 0.5.0, обновите
+закреплённую ревизию `verif-online/msdk-ios` и проверьте её в `Package.resolved`.
+
 ## Что нового в 0.5.0
+
+В SwiftUI модификатор `.verifFlow(session:)` открывает проверку для готовой
+сессии. SDK закрывает экран и возвращает один `VerifResult` после закрытия.
+[Примеры с @State и ObservableObject](Docs/Usage.md#swiftui).
 
 **При обновлении с 0.4.0** передайте `baseURL` и добавьте `try` при создании
 `VerifSessionConfiguration` или `VerifConfiguration`. Используйте HTTPS-адрес
@@ -50,7 +58,7 @@ let session = try SdkSessionCredentials(token: token, expiresAt: expiresAt)
 let configuration = try VerifSessionConfiguration(session: session, baseURL: baseURL)
 ```
 
-Обработайте ошибки инициализации до вызова `Verif.start`. Серверный секрет
+Обработайте ошибки инициализации до передачи конфигурации в SDK. Серверный секрет
 остаётся на вашем сервере.
 
 Для активного liveness настройте серверный процесс с `proofType: LIVENESS`

@@ -13,8 +13,8 @@ let package = Package(
     targets: [
         .binaryTarget(
             name: "VerifSDK",
-            url: "https://github.com/verif-online/msdk-ios/releases/download/0.5.0/VerifSDK-0.5.0-e7dd0b5.xcframework.zip",
-            checksum: "7d4674139cb773c1653c963184e38a00c7c14ab11e3564eb49adfd3c08c30e55"
+            url: "https://github.com/verif-online/msdk-ios/releases/download/0.5.0/VerifSDK-0.5.0-e6a02a6.xcframework.zip",
+            checksum: "52c928516fe0ecc64feda2ece87fd34f60c17d6f95ea9a72962930d14af89157"
         ),
         .target(
             name: "VerifSDKResourceCarrier",

@@ -1,2 +1,2 @@
-7d4674139cb773c1653c963184e38a00c7c14ab11e3564eb49adfd3c08c30e55  VerifSDK-0.5.0-e7dd0b5.xcframework.zip
-c5eaa66946221380ee35b3d703f1b07a176201d2d71df52f6166f294a3d4c25a  VerifSDKResources-0.5.0-e7dd0b5.bundle.zip
+52c928516fe0ecc64feda2ece87fd34f60c17d6f95ea9a72962930d14af89157  VerifSDK-0.5.0-e6a02a6.xcframework.zip
+ba882f6738d5355a7402dcfabd8306f9cae72034f2ad63150a3f6ffa7439bd72  VerifSDKResources-0.5.0-e6a02a6.bundle.zip
